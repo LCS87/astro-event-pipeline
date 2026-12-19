@@ -1,0 +1,4 @@
+Migrations Alembic. Com DATABASE_URL apontando para o Postgres:
+
+    alembic upgrade head
+    alembic revision --autogenerate -m "descricao da mudanca"

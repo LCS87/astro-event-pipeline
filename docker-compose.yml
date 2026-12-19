@@ -1,0 +1,4 @@
+# Atalho: o compose canônico vive em infra/docker-compose.yml.
+# `docker compose up` na raiz sobe tudo (api + postgres + redis + localstack).
+include:
+  - path: infra/docker-compose.yml
