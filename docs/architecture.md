@@ -13,7 +13,7 @@ flowchart LR
     SQS2 --> L2[Lambda notificação<br/>workers/notification_lambda]
     L2 -->|consulta assinantes| DB
     L2 -->|SNS astro-events| SNS[SNS]
-    SNS -->|inscrição SQS p/ inspeção| SQS2
+    SNS -->|inscrição SQS de inspeção<br/>(fila separada, anti-loop)| SQSI[SQS astro-sns-inspection-queue]
     L2 -->|registra envio| DB
 ```
 

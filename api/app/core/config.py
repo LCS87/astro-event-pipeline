@@ -10,6 +10,11 @@ class Settings(BaseSettings):
     api_v1_prefix: str = "/api/v1"
     version: str = "0.1.0"
 
+    # JWT (troque SECRET_KEY em produção! O default abaixo é só para dev local.)
+    secret_key: str = "dev-only-change-me-in-production"
+    jwt_algorithm: str = "HS256"
+    access_token_expire_minutes: int = 60
+
     # Banco: SQLite por padrão para dev/teste local; compose injeta Postgres.
     database_url: str = "sqlite:///./astro.db"
 

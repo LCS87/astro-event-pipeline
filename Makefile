@@ -1,7 +1,7 @@
 COMPOSE := docker compose -f infra/docker-compose.yml
 PY := python3
 
-.PHONY: help up up-build down logs ps init-aws test lint fmt trigger api-dev workers-dev
+.PHONY: help up up-build down logs ps init-aws test lint fmt trigger api-dev workers-dev package-lambdas deploy-lambdas
 
 help: ## Lista os comandos
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-12s %s\n", $$1, $$2}'
@@ -40,7 +40,14 @@ fmt: ## Ruff format + auto-fix
 api-dev: ## API local sem Docker (SQLite + sem LocalStack por padrão)
 	cd api && QUEUE_ENABLED=false $(PY) -m uvicorn app.main:app --reload --port 8000
 
-trigger: ## Dispara a ingestão assíncrona (202 Accepted)
+package-lambdas: ## Empacota as Lambdas em dist/*.zip
+	$(PY) infra/package_lambdas.py
+
+deploy-lambdas: ## Deploy (cria/atualiza) as Lambdas + gatilhos SQS no LocalStack/AWS
+	$(PY) infra/deploy_lambdas.py
+
+trigger: ## Dispara a ingestão assíncrona (202) — requer TOKEN (login em /auth/login)
 	curl -s -X POST http://localhost:8000/api/v1/events/trigger-ingestion \
 		-H "Content-Type: application/json" \
+		-H "Authorization: Bearer $(TOKEN)" \
 		-d '{"action": "fetch_nasa_data", "source": "NEO"}'

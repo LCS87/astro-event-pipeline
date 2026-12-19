@@ -40,6 +40,23 @@ class FakeQueueService:
         }
 
 
+def register_and_login(client, email="ada@example.com", password="segredo123", name="Teste"):
+    """Cria um usuário e retorna (user_dict, headers de autorização)."""
+    user = client.post(
+        "/api/v1/users/", json={"name": name, "email": email, "password": password}
+    ).json()
+    token = client.post(
+        "/api/v1/auth/login", data={"username": email, "password": password}
+    ).json()["access_token"]
+    return user, {"Authorization": f"Bearer {token}"}
+
+
+@pytest.fixture()
+def auth(client):
+    """(user, headers) de um usuário recém-registrado e logado."""
+    return register_and_login(client)
+
+
 @pytest.fixture()
 def client():
     engine = create_engine(

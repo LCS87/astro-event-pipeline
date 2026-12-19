@@ -40,8 +40,13 @@ TOPIC_ARN=$("${AWS_CLI[@]}" sns create-topic --name "$SNS_TOPIC" \
              --query TopicArn --output text)
 echo "SNS  $SNS_TOPIC: $TOPIC_ARN"
 
-QUEUE_ARN=$("${AWS_CLI[@]}" sqs get-queue-attributes --queue-url "$NOTIFICATION_URL" \
+# Fila de inspeção separada: assinar a fila de notificação criaria um loop
+# (cada alerta publicado voltaria como novo evento).
+INSPECTION_QUEUE="${SQS_INSPECTION_QUEUE:-astro-sns-inspection-queue}"
+INSPECTION_URL=$("${AWS_CLI[@]}" sqs create-queue --queue-name "$INSPECTION_QUEUE" \
+                  --query QueueUrl --output text)
+QUEUE_ARN=$("${AWS_CLI[@]}" sqs get-queue-attributes --queue-url "$INSPECTION_URL" \
              --attribute-names QueueArn --query 'Attributes.QueueArn' --output text)
 "${AWS_CLI[@]}" sns subscribe --topic-arn "$TOPIC_ARN" --protocol sqs --endpoint "$QUEUE_ARN" >/dev/null
-echo "SNS subscription -> $NOTIFICATION_QUEUE OK"
+echo "SNS subscription -> $INSPECTION_QUEUE OK"
 echo "Recursos prontos no LocalStack."

@@ -30,13 +30,14 @@ def test_user_not_found(client):
     assert resp.status_code == 404
 
 
-def test_subscription_flow(client):
-    user = client.post(
-        "/api/v1/users/",
-        json={"name": "Carl Sagan", "email": "carl@example.com", "password": "segredo123"},
-    ).json()
+def test_subscription_flow(client, auth):
+    user, headers = auth
 
-    resp = client.post("/api/v1/subscriptions/", json={"user_id": user["id"], "topic": "NEO"})
+    resp = client.post(
+        "/api/v1/subscriptions/",
+        json={"user_id": user["id"], "topic": "NEO"},
+        headers=headers,
+    )
     assert resp.status_code == 201
     assert resp.json()["topic"] == "NEO"
 
@@ -45,9 +46,19 @@ def test_subscription_flow(client):
     assert len(resp.json()) == 1
 
 
-def test_subscription_unknown_user_returns_404(client):
+def test_subscription_without_auth_returns_401(client):
     resp = client.post(
         "/api/v1/subscriptions/",
         json={"user_id": "00000000-0000-0000-0000-000000000000", "topic": "APOD"},
     )
-    assert resp.status_code == 404
+    assert resp.status_code == 401
+
+
+def test_subscription_for_other_user_returns_403(client, auth):
+    _user, headers = auth
+    resp = client.post(
+        "/api/v1/subscriptions/",
+        json={"user_id": "00000000-0000-0000-0000-000000000000", "topic": "APOD"},
+        headers=headers,
+    )
+    assert resp.status_code == 403

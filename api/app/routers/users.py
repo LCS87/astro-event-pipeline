@@ -5,6 +5,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
+from app.core.deps import get_current_user
 from app.core.security import hash_password
 from app.models.user import User
 from app.schemas.user import UserCreate, UserOut, UserUpdate
@@ -37,13 +38,25 @@ def list_users(db: Session = Depends(get_db)) -> list[User]:
     return list(db.scalars(select(User).order_by(User.created_at)))
 
 
+@router.get("/me", response_model=UserOut)
+def get_me(current_user: User = Depends(get_current_user)) -> User:
+    return current_user
+
+
 @router.get("/{user_id}", response_model=UserOut)
 def get_user(user_id: uuid.UUID, db: Session = Depends(get_db)) -> User:
     return _get_user_or_404(db, user_id)
 
 
 @router.put("/{user_id}", response_model=UserOut)
-def update_user(user_id: uuid.UUID, payload: UserUpdate, db: Session = Depends(get_db)) -> User:
+def update_user(
+    user_id: uuid.UUID,
+    payload: UserUpdate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> User:
+    if current_user.id != user_id:
+        raise HTTPException(status_code=403, detail="Você só pode alterar a própria conta.")
     user = _get_user_or_404(db, user_id)
     data = payload.model_dump(exclude_unset=True)
     if "email" in data and data["email"] != user.email:
@@ -57,7 +70,13 @@ def update_user(user_id: uuid.UUID, payload: UserUpdate, db: Session = Depends(g
 
 
 @router.delete("/{user_id}", status_code=status.HTTP_204_NO_CONTENT)
-def delete_user(user_id: uuid.UUID, db: Session = Depends(get_db)) -> None:
+def delete_user(
+    user_id: uuid.UUID,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> None:
+    if current_user.id != user_id:
+        raise HTTPException(status_code=403, detail="Você só pode excluir a própria conta.")
     user = _get_user_or_404(db, user_id)
     db.delete(user)
     db.commit()

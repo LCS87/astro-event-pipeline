@@ -7,10 +7,20 @@ def test_list_events_empty(client):
     assert resp.json() == []
 
 
-def test_trigger_ingestion_returns_202_and_enqueues(client):
+def test_trigger_ingestion_requires_auth(client):
     resp = client.post(
         "/api/v1/events/trigger-ingestion",
         json={"action": "fetch_nasa_data", "source": "NEO"},
+    )
+    assert resp.status_code == 401
+
+
+def test_trigger_ingestion_returns_202_and_enqueues(client, auth):
+    _user, headers = auth
+    resp = client.post(
+        "/api/v1/events/trigger-ingestion",
+        json={"action": "fetch_nasa_data", "source": "NEO"},
+        headers=headers,
     )
     assert resp.status_code == 202
     body = resp.json()

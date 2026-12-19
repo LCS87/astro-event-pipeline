@@ -3,7 +3,9 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
+from app.core.deps import get_current_user
 from app.models.event import AstronomicalEvent
+from app.models.user import User
 from app.schemas.event import EventOut, TriggerIngestionRequest, TriggerIngestionResponse
 from app.services.nasa import NASAClient, NASAUnavailableError
 from app.services.queue import QueueUnavailableError, SQSQueueService
@@ -45,7 +47,9 @@ def get_neo(nasa: NASAClient = Depends(get_nasa_client)) -> dict:
 
 @router.post("/trigger-ingestion", response_model=TriggerIngestionResponse, status_code=202)
 def trigger_ingestion(
-    payload: TriggerIngestionRequest, queue: SQSQueueService = Depends(get_queue_service)
+    payload: TriggerIngestionRequest,
+    queue: SQSQueueService = Depends(get_queue_service),
+    current_user: User = Depends(get_current_user),
 ) -> TriggerIngestionResponse:
     """Gatilho assíncrono: a API só enfileira na SQS e responde 202 Accepted.
 

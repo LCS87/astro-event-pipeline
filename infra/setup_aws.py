@@ -3,7 +3,8 @@
 Recursos:
   - astro-ingestion-queue    (API -> Lambda de ingestão)      + DLQ (maxReceiveCount=3)
   - astro-notification-queue (Lambda ingestão -> notificação) + DLQ (maxReceiveCount=3)
-  - tópico SNS astro-events, com a fila de notificação assinada (inspeção das mensagens)
+  - tópico SNS astro-events, com uma fila de inspeção assinada (NUNCA a fila de
+    notificação: isso republicaria cada alerta como um novo evento, em loop)
 
 Uso:  python infra/setup_aws.py   (LocalStack precisa estar no ar: make up)
 Env:  AWS_ENDPOINT_URL (default http://localhost:4566), AWS_REGION, nomes via .env.example
@@ -20,6 +21,7 @@ REGION = os.environ.get("AWS_REGION", "us-east-1")
 INGESTION_QUEUE = os.environ.get("SQS_INGESTION_QUEUE", "astro-ingestion-queue")
 NOTIFICATION_QUEUE = os.environ.get("SQS_NOTIFICATION_QUEUE", "astro-notification-queue")
 SNS_TOPIC = os.environ.get("SNS_TOPIC_NAME", "astro-events")
+INSPECTION_QUEUE = os.environ.get("SQS_INSPECTION_QUEUE", "astro-sns-inspection-queue")
 
 
 def _client(service: str):
@@ -74,8 +76,10 @@ def main() -> None:
     topic_arn = _ensure_topic(sns, SNS_TOPIC)
     print(f"SNS  {SNS_TOPIC}: {topic_arn}")
 
-    sub_arn = _subscribe(sns, topic_arn, notification_url, sqs)
-    print(f"SNS subscription -> {NOTIFICATION_QUEUE}: {sub_arn}")
+    inspection_url = sqs.create_queue(QueueName=INSPECTION_QUEUE)["QueueUrl"]
+    print(f"SQS  {INSPECTION_QUEUE}: {inspection_url} (assinada no SNS p/ inspeção)")
+    sub_arn = _subscribe(sns, topic_arn, inspection_url, sqs)
+    print(f"SNS subscription -> {INSPECTION_QUEUE}: {sub_arn}")
     print("OK. Recursos prontos no LocalStack.")
 
 

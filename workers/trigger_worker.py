@@ -45,7 +45,10 @@ def main() -> None:
             SAMPLE_EVENT,
             subscribers=[{"user_id": "local", "email": "local@example.com"}],
             publish=lambda msg, subject="": publish(msg) or "dry-run",
-            log=lambda uid, msg: None,
+            send_email=lambda to, subject, body: print(f"[email p/ {to}] {subject}"),
+            log=lambda user_id, event_id, channel, status, msg: print(
+                f"[log] user={user_id} event={event_id} channel={channel} status={status}"
+            ),
         )
         print(json.dumps(result, indent=2, ensure_ascii=False))
         return

@@ -16,8 +16,9 @@ from shared import config
 logger = logging.getLogger(__name__)
 logger.setLevel(logging.INFO)
 
-FetchFunc = Callable[[str], dict]
+FetchFunc = Callable[..., dict]
 SendFunc = Callable[[dict], None]
+PersistFunc = Callable[[dict], str | None]
 
 
 def fetch_neo_today(api_key: str = config.NASA_API_KEY) -> dict:
@@ -61,11 +62,33 @@ def _default_sender(message: dict) -> None:
     sqs.send_message(QueueUrl=queue_url, MessageBody=json.dumps(message))
 
 
-def process_payload(payload: dict, send: SendFunc = _default_sender) -> int:
+def _default_persist(event: dict) -> str | None:
+    """Persiste no Postgres; falha de banco não derruba o pipeline (só loga)."""
+    try:
+        from shared import db
+
+        return db.upsert_event(event)
+    except Exception:  # noqa: BLE001
+        logger.exception(
+            "Falha ao persistir evento %s; seguindo sem gravar.", event.get("external_id")
+        )
+        return None
+
+
+def process_payload(
+    payload: dict, send: SendFunc = _default_sender, persist: PersistFunc = _default_persist
+) -> int:
     events = extract_events(payload)
     for event in events:
-        send(event)
-    logger.info("Ingestão concluída: %s alerta(s) enfileirado(s).", len(events))
+        try:
+            event_id = persist(event)
+        except Exception:  # noqa: BLE001 - banco fora não pode travar o pipeline
+            logger.exception(
+                "Falha ao persistir %s; enfileirando sem event_id.", event.get("external_id")
+            )
+            event_id = None
+        send({**event, "event_id": event_id})
+    logger.info("Ingestão concluída: %s alerta(s) persistido(s) e enfileirado(s).", len(events))
     return len(events)
 
 
@@ -77,12 +100,20 @@ def _records(event: dict) -> list[dict]:
 
 
 def handler(
-    event: dict, _context=None, fetch: FetchFunc = fetch_neo_today, send: SendFunc = _default_sender
+    event: dict,
+    _context=None,
+    fetch: FetchFunc = fetch_neo_today,
+    send: SendFunc = _default_sender,
+    persist: PersistFunc = _default_persist,
 ) -> dict:
     enqueued = 0
     for record in _records(event):
         if record.get("action") not in (None, "fetch_nasa_data"):
             logger.warning("Ação desconhecida ignorada: %s", record.get("action"))
             continue
-        enqueued += process_payload(fetch(), send=send)
+        # Payload inline (apenas para teste local/deploy via invocação direta;
+        # mensagens da SQS de produção nunca trazem este campo).
+        inline = record.get("payload")
+        payload = inline if isinstance(inline, dict) and "near_earth_objects" in inline else fetch()
+        enqueued += process_payload(payload, send=send, persist=persist)
     return {"statusCode": 200, "enqueued": enqueued}

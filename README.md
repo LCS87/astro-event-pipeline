@@ -27,21 +27,27 @@ Pré-requisitos: Docker + Docker Compose. Opcional: chave gratuita em [api.nasa.
 cp .env.example .env        # ajuste NASA_API_KEY se quiser
 make up                     # API + Postgres + Redis + LocalStack
 python infra/setup_aws.py   # cria filas SQS (+DLQ), tópico SNS e assinatura (idempotente)
+make package-lambdas        # empacota dist/*.zip com wheel Linux (manylinux cp311)
+make deploy-lambdas         # cria/atualiza as Lambdas + gatilhos SQS (LocalStack ou AWS)
 ```
 
-Depois:
+Depois (escritas exigem JWT — registro é público, o resto não):
 
 ```bash
 curl localhost:8000/health
-# crie um usuário e uma inscrição
+# crie um usuário, faça login e assine um tópico
 curl -X POST localhost:8000/api/v1/users/ -H 'Content-Type: application/json' \
   -d '{"name":"Ada","email":"ada@example.com","password":"segredo123"}'
-curl -X POST localhost:8000/api/v1/subscriptions/ -H 'Content-Type: application/json' \
-  -d '{"user_id":"<uuid>","topic":"NEO"}'
+TOKEN=$(curl -s -X POST localhost:8000/api/v1/auth/login \
+  -d 'username=ada@example.com&password=segredo123' | python -c "import sys,json;print(json.load(sys.stdin)['access_token'])")
+curl -X POST localhost:8000/api/v1/subscriptions/ -H "Authorization: Bearer $TOKEN" \
+  -H 'Content-Type: application/json' -d '{"user_id":"<uuid>","topic":"NEO"}'
 # dispare a ingestão assíncrona (202 Accepted — a API não consulta a NASA aqui)
-curl -X POST localhost:8000/api/v1/events/trigger-ingestion -H 'Content-Type: application/json' \
-  -d '{"action":"fetch_nasa_data","source":"NEO"}'
-# rode os workers localmente (simulam o trigger das Lambdas)
+make trigger TOKEN=$TOKEN
+# confira: evento persistido e alerta logado com event_id
+curl localhost:8000/api/v1/events/
+curl localhost:8000/api/v1/alerts/logs
+# ou rode os workers localmente (simulam o trigger das Lambdas)
 python workers/trigger_worker.py --dry-run        # só busca na NASA e imprime os alertas
 python workers/trigger_worker.py                    # envia para a SQS de notificação
 python workers/trigger_worker.py --notification     # publica um alerta de exemplo no SNS
@@ -57,12 +63,14 @@ Documentação interativa da API: <http://localhost:8000/docs>
 | Método | Rota | Descrição |
 | --- | --- | --- |
 | GET | `/health` | Healthcheck (usado pelo Docker) |
-| POST/GET/PUT/DELETE | `/api/v1/users/` | CRUD de usuários (senha com PBKDF2, nunca exposta) |
-| POST/GET/DELETE | `/api/v1/subscriptions/` | Inscrições por tópico (`NEO`, `APOD`, `SOLAR_FLARE`, `ECLIPSE`) |
+| POST | `/api/v1/auth/login` | Login OAuth2 (form `username`=e-mail) → JWT Bearer (1h) |
+| POST/GET | `/api/v1/users/` · GET/PUT/DELETE `/api/v1/users/{id}` | CRUD (PUT/DELETE só o próprio usuário; senha PBKDF2, nunca exposta) |
+| GET | `/api/v1/users/me` | Usuário autenticado pelo JWT |
+| POST/GET/DELETE | `/api/v1/subscriptions/` | Inscrições por tópico (`NEO`, `APOD`, ...) — escrita só para si mesmo, com JWT |
 | GET | `/api/v1/events/` | Eventos persistidos pelos workers |
 | GET | `/api/v1/events/nasa/apod?date=YYYY-MM-DD` | APOD via proxy com cache Redis (1h) |
 | GET | `/api/v1/events/nasa/neo` | Asteroides próximos de hoje (NeoWs, cache 1h) |
-| POST | `/api/v1/events/trigger-ingestion` | **202** — enfileira o gatilho na SQS; quem busca na NASA é a Lambda |
+| POST 🔒 | `/api/v1/events/trigger-ingestion` | **202** — enfileira o gatilho na SQS; quem busca/persiste na NASA é a Lambda de ingestão |
 | GET | `/api/v1/alerts/logs` | Auditoria dos alertas enviados (`notification_logs`) |
 
 ## Estrutura
@@ -100,6 +108,7 @@ make up          # sobe tudo
 make down        # derruba (mantém volumes)
 make logs        # logs dos serviços
 make init-aws    # provisiona SQS/SNS no LocalStack
+make package-lambdas / deploy-lambdas  # zipa e deploya as Lambdas (+gatilhos SQS)
 make test        # pytest
 make lint        # ruff
 make trigger     # dispara a ingestão assíncrona
@@ -124,9 +133,14 @@ com funções injetáveis — nenhuma rede, nenhum LocalStack necessário.
 - [x] **Semana 3** — LocalStack no compose, `setup_aws` criando SQS (+DLQ)/SNS/assinatura,
   Lambda de ingestão e de notificação (+ simulador local `trigger_worker.py`)
 - [x] **Semana 4** — Testes pytest ponta a ponta (API + workers), DLQs, `Makefile`, README/diagrama, Ruff
-- [ ] Persistir eventos da ingestão no Postgres (hoje os workers só enfileiram/publicam)
-- [ ] Autenticação JWT real e envio por e-mail (assinatura SNS -> e-mail/SMS)
-- [ ] Empacotamento/deploy real das Lambdas via AWS CLI no `Makefile`
+- [x] Persistência pelos workers: ingestão faz upsert em `astronomical_events`
+  (idempotente por `external_id`) e a notificação grava `notification_logs` com `event_id`;
+  falha de banco degrada sem travar o pipeline
+- [x] Autenticação JWT (login OAuth2, `SECRET_KEY`, endpoints de escrita protegidos,
+  ownership nas inscrições/conta) e e-mail via SES quando `EMAIL_FROM` está configurado
+- [x] Empacotamento/deploy das Lambdas: `make package-lambdas` (wheel manylinux cp311,
+  senão o zip quebra no Linux) + `make deploy-lambdas` (boto3, idempotente, gatilhos SQS)
+- [ ] Refresh token e roles (admin) no JWT; disparo agendado (EventBridge) da ingestão
 
 ## Decisões de arquitetura
 

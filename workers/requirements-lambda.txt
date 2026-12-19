@@ -1,0 +1,3 @@
+# Dependências empacotadas no zip das Lambdas.
+# boto3 NÃO entra: já vem no runtime Python da AWS/LocalStack.
+psycopg2-binary==2.9.10
