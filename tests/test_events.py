@@ -15,18 +15,28 @@ def test_trigger_ingestion_requires_auth(client):
     assert resp.status_code == 401
 
 
-def test_trigger_ingestion_returns_202_and_enqueues(client, auth):
+def test_trigger_ingestion_regular_user_returns_403(client, auth):
     _user, headers = auth
     resp = client.post(
         "/api/v1/events/trigger-ingestion",
         json={"action": "fetch_nasa_data", "source": "NEO"},
         headers=headers,
     )
+    assert resp.status_code == 403
+
+
+def test_trigger_ingestion_returns_202_and_enqueues(client, admin_auth):
+    _user, headers = admin_auth
+    resp = client.post(
+        "/api/v1/events/trigger-ingestion",
+        json={"action": "fetch_nasa_data", "source": "APOD"},
+        headers=headers,
+    )
     assert resp.status_code == 202
     body = resp.json()
     assert body["status"] == "accepted"
     assert body["queue"] == "fake-queue"
-    assert FakeQueueService.last_payload == {"action": "fetch_nasa_data", "source": "NEO"}
+    assert FakeQueueService.last_payload == {"action": "fetch_nasa_data", "source": "APOD"}
 
 
 def test_nasa_apod_uses_cache_and_client(client):

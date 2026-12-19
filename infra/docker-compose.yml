@@ -33,7 +33,7 @@ services:
   localstack:
     image: localstack/localstack:3.8.1
     environment:
-      SERVICES: sqs,sns,logs,lambda
+      SERVICES: sqs,sns,logs,lambda,events
       DEFAULT_REGION: us-east-1
       PERSISTENCE: "0"
     ports:

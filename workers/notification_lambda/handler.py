@@ -19,13 +19,17 @@ LogFunc = Callable[..., None]  # (user_id, event_id, channel, status, message)
 
 
 def format_message(event: dict) -> str:
-    return (
-        f"[ASTRO ALERT] {event.get('title', 'Evento astronômico')}\n"
-        f"Fonte: {event.get('source', 'NASA')} | Data: {event.get('event_date') or 'n/a'}\n"
-        f"Distância da Terra: {event.get('miss_distance_km') or 'n/a'} km\n"
-        f"Potencialmente perigoso: {event.get('is_potentially_hazardous')}\n"
-        f"Detalhes: {event.get('url') or 'n/a'}"
-    )
+    lines = [
+        f"[ASTRO ALERT] {event.get('title', 'Evento astronômico')}",
+        f"Fonte: {event.get('source', 'NASA')} | Data: {event.get('event_date') or 'n/a'}",
+        f"Distância da Terra: {event.get('miss_distance_km') or 'n/a'} km",
+        f"Potencialmente perigoso: {event.get('is_potentially_hazardous')}",
+    ]
+    if event.get("description"):  # APOD traz a explicação; NEO não
+        description = str(event["description"])
+        lines.append(description if len(description) <= 500 else description[:497] + "...")
+    lines.append(f"Detalhes: {event.get('url') or 'n/a'}")
+    return "\n".join(lines)
 
 
 def get_subscribers(topic: str) -> list[dict]:

@@ -31,18 +31,37 @@ def verify_password(password: str, stored_hash: str) -> bool:
     return secrets.compare_digest(digest.hex(), expected)
 
 
-def create_access_token(subject: str) -> str:
+def _create_token(subject: str, token_type: str, expires_delta: timedelta, **extra: str) -> str:
     settings = get_settings()
-    expires = datetime.now(UTC) + timedelta(minutes=settings.access_token_expire_minutes)
-    payload = {"sub": subject, "exp": expires, "iat": datetime.now(UTC)}
+    now = datetime.now(UTC)
+    payload = {"sub": subject, "type": token_type, "exp": now + expires_delta, "iat": now, **extra}
     return jwt.encode(payload, settings.secret_key, algorithm=settings.jwt_algorithm)
 
 
-def decode_access_token(token: str) -> str | None:
-    """Retorna o `sub` do token válido, ou None se inválido/expirado."""
+def create_access_token(subject: str, role: str | None = None) -> str:
+    settings = get_settings()
+    extra = {"role": role} if role else {}
+    return _create_token(
+        subject, "access", timedelta(minutes=settings.access_token_expire_minutes), **extra
+    )
+
+
+def create_refresh_token(subject: str) -> str:
+    settings = get_settings()
+    return _create_token(subject, "refresh", timedelta(days=settings.refresh_token_expire_days))
+
+
+def decode_token(token: str, expected_type: str) -> str | None:
+    """Retorna o `sub` se o token é válido E do tipo esperado (access|refresh)."""
     settings = get_settings()
     try:
         payload = jwt.decode(token, settings.secret_key, algorithms=[settings.jwt_algorithm])
-        return payload.get("sub")
     except jwt.PyJWTError:
         return None
+    if payload.get("type") != expected_type:
+        return None
+    return payload.get("sub")
+
+
+def decode_access_token(token: str) -> str | None:
+    return decode_token(token, "access")

@@ -1,5 +1,6 @@
-"""Lambda de ingestão: recebe o gatilho da SQS, busca a NASA e enfileira
-um alerta por asteroide próximo na fila de notificação.
+"""Lambda de ingestão: recebe o gatilho (SQS ou EventBridge agendado), busca a
+NASA (NeoWs e/ou APOD conforme ``source``), persiste cada evento no Postgres
+e enfileira um alerta na fila de notificação.
 
 Agnóstica de ambiente: funciona na AWS real e no LocalStack; localmente é
 invocada por workers/trigger_worker.py com um evento simulado.
@@ -21,12 +22,21 @@ SendFunc = Callable[[dict], None]
 PersistFunc = Callable[[dict], str | None]
 
 
-def fetch_neo_today(api_key: str = config.NASA_API_KEY) -> dict:
-    """Busca NEOs de hoje no NeoWs usando apenas a stdlib (zero deps na Lambda)."""
-    query = urllib.parse.urlencode({"api_key": api_key})
-    url = f"{config.NASA_BASE_URL}/neo/rest/v1/feed?{query}"
+def _fetch(path: str, params: dict, api_key: str = config.NASA_API_KEY) -> dict:
+    query = urllib.parse.urlencode({**params, "api_key": api_key})
+    url = f"{config.NASA_BASE_URL}{path}?{query}"
     with urllib.request.urlopen(url, timeout=20) as resp:  # noqa: S310 - URL fixa da NASA
         return json.loads(resp.read().decode())
+
+
+def fetch_neo_today(api_key: str = config.NASA_API_KEY) -> dict:
+    """Busca NEOs de hoje no NeoWs usando apenas a stdlib (zero deps na Lambda)."""
+    return _fetch("/neo/rest/v1/feed", {}, api_key)
+
+
+def fetch_apod(date: str | None = None, api_key: str = config.NASA_API_KEY) -> dict:
+    """Busca a foto do dia (APOD); `date` YYYY-MM-DD opcional (default: hoje)."""
+    return _fetch("/planetary/apod", {"date": date} if date else {}, api_key)
 
 
 def extract_events(payload: dict) -> list[dict]:
@@ -48,6 +58,23 @@ def extract_events(payload: dict) -> list[dict]:
                 }
             )
     return events
+
+
+def extract_apod_event(payload: dict) -> dict:
+    """Normaliza a APOD num alerta. external_id = APOD-<data> (único por dia,
+    o que torna a reingestão do mesmo dia idempotente no Postgres)."""
+    event_date = payload.get("date")
+    return {
+        "topic": "APOD",
+        "source": "NASA_APOD",
+        "external_id": f"APOD-{event_date}",
+        "title": payload.get("title", "Foto astronômica do dia"),
+        "description": payload.get("explanation"),
+        "event_date": event_date,
+        "miss_distance_km": None,
+        "is_potentially_hazardous": None,
+        "url": payload.get("hdurl") or payload.get("url"),
+    }
 
 
 def _default_sender(message: dict) -> None:
@@ -75,10 +102,7 @@ def _default_persist(event: dict) -> str | None:
         return None
 
 
-def process_payload(
-    payload: dict, send: SendFunc = _default_sender, persist: PersistFunc = _default_persist
-) -> int:
-    events = extract_events(payload)
+def _persist_and_send(events: list[dict], send: SendFunc, persist: PersistFunc, label: str) -> int:
     for event in events:
         try:
             event_id = persist(event)
@@ -88,8 +112,24 @@ def process_payload(
             )
             event_id = None
         send({**event, "event_id": event_id})
-    logger.info("Ingestão concluída: %s alerta(s) persistido(s) e enfileirado(s).", len(events))
+    logger.info(
+        "Ingestão %s concluída: %s alerta(s) persistido(s) e enfileirado(s).", label, len(events)
+    )
     return len(events)
+
+
+def process_payload(
+    payload: dict, send: SendFunc = _default_sender, persist: PersistFunc = _default_persist
+) -> int:
+    """Processa o feed NeoWs (um alerta por asteroide)."""
+    return _persist_and_send(extract_events(payload), send, persist, "NEO")
+
+
+def process_apod_payload(
+    payload: dict, send: SendFunc = _default_sender, persist: PersistFunc = _default_persist
+) -> int:
+    """Processa a APOD (um único alerta)."""
+    return _persist_and_send([extract_apod_event(payload)], send, persist, "APOD")
 
 
 def _records(event: dict) -> list[dict]:
@@ -103,6 +143,7 @@ def handler(
     event: dict,
     _context=None,
     fetch: FetchFunc = fetch_neo_today,
+    fetch_apod_func: FetchFunc = fetch_apod,
     send: SendFunc = _default_sender,
     persist: PersistFunc = _default_persist,
 ) -> dict:
@@ -114,6 +155,20 @@ def handler(
         # Payload inline (apenas para teste local/deploy via invocação direta;
         # mensagens da SQS de produção nunca trazem este campo).
         inline = record.get("payload")
-        payload = inline if isinstance(inline, dict) and "near_earth_objects" in inline else fetch()
-        enqueued += process_payload(payload, send=send, persist=persist)
+        if isinstance(inline, dict) and "near_earth_objects" in inline:
+            enqueued += process_payload(inline, send=send, persist=persist)
+            continue
+        if isinstance(inline, dict) and ("explanation" in inline or "hdurl" in inline):
+            enqueued += process_apod_payload(inline, send=send, persist=persist)
+            continue
+
+        source = str(record.get("source", "NEO")).upper()
+        if source in ("NEO", "ALL"):
+            enqueued += process_payload(fetch(), send=send, persist=persist)
+        if source in ("APOD", "ALL"):
+            enqueued += process_apod_payload(
+                fetch_apod_func(record.get("date")), send=send, persist=persist
+            )
+        if source not in ("NEO", "APOD", "ALL"):
+            logger.warning("Fonte desconhecida ignorada: %s", source)
     return {"statusCode": 200, "enqueued": enqueued}

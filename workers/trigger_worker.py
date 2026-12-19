@@ -1,7 +1,9 @@
 """Simulador local das Lambdas: invoca os handlers com eventos mockados.
 
 Uso:
-    python workers/trigger_worker.py                      # ingestão real (NASA) -> SQS
+    python workers/trigger_worker.py                      # ingestão NEO real (NASA) -> SQS
+    python workers/trigger_worker.py --apod               # ingestão APOD -> SQS
+    python workers/trigger_worker.py --source ALL         # NEO + APOD
     python workers/trigger_worker.py --notification       # notificação com evento de exemplo
     python workers/trigger_worker.py --dry-run            # ingestão sem enviar à SQS (só imprime)
 
@@ -37,6 +39,8 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Simula as Lambdas localmente")
     parser.add_argument("--notification", action="store_true", help="Roda a Lambda de notificação")
     parser.add_argument("--dry-run", action="store_true", help="Não envia mensagens (só imprime)")
+    parser.add_argument("--source", choices=["NEO", "APOD", "ALL"], default="NEO")
+    parser.add_argument("--apod", dest="source", action="store_const", const="APOD")
     args = parser.parse_args()
 
     if args.notification:
@@ -54,11 +58,15 @@ def main() -> None:
         return
 
     if args.dry_run:
-        payload = ingestion.fetch_neo_today()
-        print(f"Eventos encontrados: {ingestion.process_payload(payload, send=print)}")
+        total = 0
+        if args.source in ("NEO", "ALL"):
+            total += ingestion.process_payload(ingestion.fetch_neo_today(), send=print)
+        if args.source in ("APOD", "ALL"):
+            total += ingestion.process_apod_payload(ingestion.fetch_apod(), send=print)
+        print(f"Eventos encontrados: {total}")
         return
 
-    result = ingestion.handler({"action": "fetch_nasa_data", "source": "NEO"})
+    result = ingestion.handler({"action": "fetch_nasa_data", "source": args.source})
     print(json.dumps(result, indent=2))
 
 

@@ -14,6 +14,7 @@ class Settings(BaseSettings):
     secret_key: str = "dev-only-change-me-in-production"
     jwt_algorithm: str = "HS256"
     access_token_expire_minutes: int = 60
+    refresh_token_expire_days: int = 7
 
     # Banco: SQLite por padrão para dev/teste local; compose injeta Postgres.
     database_url: str = "sqlite:///./astro.db"

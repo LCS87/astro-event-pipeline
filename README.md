@@ -29,6 +29,7 @@ make up                     # API + Postgres + Redis + LocalStack
 python infra/setup_aws.py   # cria filas SQS (+DLQ), tópico SNS e assinatura (idempotente)
 make package-lambdas        # empacota dist/*.zip com wheel Linux (manylinux cp311)
 make deploy-lambdas         # cria/atualiza as Lambdas + gatilhos SQS (LocalStack ou AWS)
+make schedule-ingestion     # agenda a ingestão diária no EventBridge (cron 12h UTC, source=ALL)
 ```
 
 Depois (escritas exigem JWT — registro é público, o resto não):
@@ -42,7 +43,7 @@ TOKEN=$(curl -s -X POST localhost:8000/api/v1/auth/login \
   -d 'username=ada@example.com&password=segredo123' | python -c "import sys,json;print(json.load(sys.stdin)['access_token'])")
 curl -X POST localhost:8000/api/v1/subscriptions/ -H "Authorization: Bearer $TOKEN" \
   -H 'Content-Type: application/json' -d '{"user_id":"<uuid>","topic":"NEO"}'
-# dispare a ingestão assíncrona (202 Accepted — a API não consulta a NASA aqui)
+# dispare a ingestão assíncrona (202 — só admin; promova com UPDATE users SET role='admin')
 make trigger TOKEN=$TOKEN
 # confira: evento persistido e alerta logado com event_id
 curl localhost:8000/api/v1/events/
@@ -63,14 +64,15 @@ Documentação interativa da API: <http://localhost:8000/docs>
 | Método | Rota | Descrição |
 | --- | --- | --- |
 | GET | `/health` | Healthcheck (usado pelo Docker) |
-| POST | `/api/v1/auth/login` | Login OAuth2 (form `username`=e-mail) → JWT Bearer (1h) |
+| POST | `/api/v1/auth/login` | Login OAuth2 (`username`=e-mail) → access (1h) + refresh (7d) |
+| POST | `/api/v1/auth/refresh` | Rotaciona o par de tokens a partir do refresh token |
 | POST/GET | `/api/v1/users/` · GET/PUT/DELETE `/api/v1/users/{id}` | CRUD (PUT/DELETE só o próprio usuário; senha PBKDF2, nunca exposta) |
 | GET | `/api/v1/users/me` | Usuário autenticado pelo JWT |
 | POST/GET/DELETE | `/api/v1/subscriptions/` | Inscrições por tópico (`NEO`, `APOD`, ...) — escrita só para si mesmo, com JWT |
 | GET | `/api/v1/events/` | Eventos persistidos pelos workers |
 | GET | `/api/v1/events/nasa/apod?date=YYYY-MM-DD` | APOD via proxy com cache Redis (1h) |
 | GET | `/api/v1/events/nasa/neo` | Asteroides próximos de hoje (NeoWs, cache 1h) |
-| POST 🔒 | `/api/v1/events/trigger-ingestion` | **202** — enfileira o gatilho na SQS; quem busca/persiste na NASA é a Lambda de ingestão |
+| POST 🔒👑 | `/api/v1/events/trigger-ingestion` | **202, só admin** — `source`: `NEO` \| `APOD` \| `ALL`; quem busca/persiste é a Lambda |
 | GET | `/api/v1/alerts/logs` | Auditoria dos alertas enviados (`notification_logs`) |
 
 ## Estrutura
@@ -88,7 +90,7 @@ astro-event-pipeline/
 │   ├── Dockerfile
 │   └── requirements.txt
 ├── workers/                  # Lambdas (ingestão + notificação) + código compartilhado
-│   ├── ingestion_lambda/     # SQS -> NASA NeoWs -> SQS
+│   ├── ingestion_lambda/     # SQS/EventBridge -> NASA (NeoWs+APOD) -> Postgres + SQS
 │   ├── notification_lambda/  # SQS -> Postgres (assinantes) -> SNS
 │   ├── shared/               # config por env vars
 │   └── trigger_worker.py     # simulador local dos triggers
@@ -109,6 +111,7 @@ make down        # derruba (mantém volumes)
 make logs        # logs dos serviços
 make init-aws    # provisiona SQS/SNS no LocalStack
 make package-lambdas / deploy-lambdas  # zipa e deploya as Lambdas (+gatilhos SQS)
+make schedule-ingestion  # EventBridge: ingestão agendada (SCHEDULE_EXPRESSION/SOURCE no .env)
 make test        # pytest
 make lint        # ruff
 make trigger     # dispara a ingestão assíncrona
@@ -140,7 +143,11 @@ com funções injetáveis — nenhuma rede, nenhum LocalStack necessário.
   ownership nas inscrições/conta) e e-mail via SES quando `EMAIL_FROM` está configurado
 - [x] Empacotamento/deploy das Lambdas: `make package-lambdas` (wheel manylinux cp311,
   senão o zip quebra no Linux) + `make deploy-lambdas` (boto3, idempotente, gatilhos SQS)
-- [ ] Refresh token e roles (admin) no JWT; disparo agendado (EventBridge) da ingestão
+- [x] Refresh token (rotação, claim `type` separado do access) e roles no JWT
+  (`user`/`admin` lidos do banco; trigger manual é admin-only)
+- [x] Disparo agendado via EventBridge (`make schedule-ingestion`, cron diário, `source=ALL`)
+- [x] Tópico APOD na ingestão (fetch, upsert `APOD-<data>`, notificação com a explicação)
+- [ ] Envio por SMS (SNS) e interface web mínima
 
 ## Decisões de arquitetura
 

@@ -57,6 +57,36 @@ def auth(client):
     return register_and_login(client)
 
 
+# Acesso à mesma conexão SQLite em memória do fixture `client` (StaticPool),
+# para os testes poderem promover um usuário a admin direto no banco.
+_HOLDER: dict = {}
+
+
+@pytest.fixture()
+def db_session(client):
+    db = _HOLDER["session_factory"]()
+    try:
+        yield db
+    finally:
+        db.close()
+
+
+@pytest.fixture()
+def admin_auth(client, db_session):
+    """(user, headers) de um admin. A role é lida do banco a cada requisição,
+    então promover depois do login já vale para o mesmo token."""
+    import uuid as _uuid
+
+    from app.models.user import Role, User
+
+    user, headers = register_and_login(client, email="admin@example.com")
+    record = db_session.get(User, _uuid.UUID(user["id"]))
+    record.role = Role.ADMIN
+    db_session.commit()
+    user["role"] = "admin"
+    return user, headers
+
+
 @pytest.fixture()
 def client():
     engine = create_engine(
@@ -64,6 +94,7 @@ def client():
     )
     Base.metadata.create_all(engine)
     TestingSession = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+    _HOLDER["session_factory"] = TestingSession
 
     def override_get_db():
         db = TestingSession()

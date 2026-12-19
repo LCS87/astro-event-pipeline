@@ -1,7 +1,7 @@
 COMPOSE := docker compose -f infra/docker-compose.yml
 PY := python3
 
-.PHONY: help up up-build down logs ps init-aws test lint fmt trigger api-dev workers-dev package-lambdas deploy-lambdas
+.PHONY: help up up-build down logs ps init-aws test lint fmt trigger api-dev workers-dev package-lambdas deploy-lambdas schedule-ingestion
 
 help: ## Lista os comandos
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-12s %s\n", $$1, $$2}'
@@ -46,7 +46,10 @@ package-lambdas: ## Empacota as Lambdas em dist/*.zip
 deploy-lambdas: ## Deploy (cria/atualiza) as Lambdas + gatilhos SQS no LocalStack/AWS
 	$(PY) infra/deploy_lambdas.py
 
-trigger: ## Dispara a ingestão assíncrona (202) — requer TOKEN (login em /auth/login)
+schedule-ingestion: ## Agenda a ingestão diária no EventBridge (requer deploy-lambdas)
+	$(PY) infra/schedule_ingestion.py
+
+trigger: ## Dispara a ingestão assíncrona (202) — requer TOKEN de admin (login em /auth/login)
 	curl -s -X POST http://localhost:8000/api/v1/events/trigger-ingestion \
 		-H "Content-Type: application/json" \
 		-H "Authorization: Bearer $(TOKEN)" \

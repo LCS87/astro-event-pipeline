@@ -3,6 +3,8 @@ from datetime import datetime
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.models.user import Role
+
 
 class UserCreate(BaseModel):
     name: str = Field(min_length=1, max_length=120)
@@ -18,7 +20,12 @@ class UserUpdate(BaseModel):
 
 class TokenOut(BaseModel):
     access_token: str
+    refresh_token: str
     token_type: str = "bearer"
+
+
+class RefreshRequest(BaseModel):
+    refresh_token: str
 
 
 class UserOut(BaseModel):
@@ -27,5 +34,6 @@ class UserOut(BaseModel):
     id: uuid.UUID
     name: str
     email: str
+    role: Role
     is_active: bool
     created_at: datetime

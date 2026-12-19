@@ -2,13 +2,15 @@
 
 ```mermaid
 flowchart LR
-    U[Usuário / cliente] -->|POST /events/trigger-ingestion<br/>202 Accepted| API[FastAPI]
-    U -->|CRUD users/subscriptions| API
+    U[Usuário admin / cliente] -->|POST /events/trigger-ingestion 🔒 admin<br/>202 Accepted| API[FastAPI]
+    U -->|CRUD users/subscriptions 🔒 JWT| API
+    EB[EventBridge<br/>cron diário] -->|input {source: ALL}| L1
     API -->|cache 1h + rate-limit| REDIS[(Redis)]
     API --> DB[(PostgreSQL)]
     API -->|SQS astro-ingestion-queue| SQS1[SQS ingestão<br/>+ DLQ]
     SQS1 --> L1[Lambda ingestão<br/>workers/ingestion_lambda]
-    L1 -->|NASA NeoWs| NASA[NASA API]
+    L1 -->|NASA NeoWs + APOD| NASA[NASA API]
+    L1 -->|persiste evento (upsert)| DB
     L1 -->|SQS astro-notification-queue| SQS2[SQS notificação<br/>+ DLQ]
     SQS2 --> L2[Lambda notificação<br/>workers/notification_lambda]
     L2 -->|consulta assinantes| DB
@@ -19,14 +21,26 @@ flowchart LR
 
 ## Fluxo assíncrono
 
-1. O cliente chama `POST /api/v1/events/trigger-ingestion`. A API **não** consulta a
-   NASA: enfileira `{"action": "fetch_nasa_data", ...}` na SQS e responde `202`.
-2. A Lambda de ingestão consome a fila, busca os asteroides próximos (NeoWs),
-   normaliza cada objeto e enfileira um alerta por evento.
+1. Um **admin** chama `POST /api/v1/events/trigger-ingestion` (JWT, role `admin`).
+   A API **não** consulta a NASA: enfileira `{"action": "fetch_nasa_data", "source": ...}`
+   na SQS e responde `202`. O mesmo payload também pode chegar pelo **EventBridge**
+   agendado (`make schedule-ingestion`, cron diário por padrão) — sem API e sem fila.
+2. A Lambda de ingestão (via SQS ou EventBridge) busca NeoWs e/ou APOD conforme
+   `source` (`NEO` | `APOD` | `ALL`), persiste cada evento com upsert idempotente
+   (`external_id`; APOD usa `APOD-<data>`) e enfileira um alerta por evento.
 3. A Lambda de notificação consome a segunda fila, busca no Postgres os usuários
    com inscrição ativa no tópico (`NEO`, `APOD`, ...), formata a mensagem,
-   publica no SNS e grava cada envio em `notification_logs`.
+   publica no SNS, envia e-mail via SES se configurado e grava cada envio em
+   `notification_logs` com `event_id` (falha de publish → log `failed` + retry/DLQ).
 4. Mensagens que falharem 3x vão para a DLQ (`<fila>-dlq`) — visível no LocalStack.
+
+## Autenticação
+
+- Login emite **access token (1h)** + **refresh token (7d)**; `POST /auth/refresh`
+  rotaciona o par. Os dois têm claim `type` distinta e não se substituem.
+- A role (`user` | `admin`) é lida do **banco a cada requisição** — promover um
+  usuário (`UPDATE users SET role='admin'`) vale imediatamente, sem novo login.
+  Apenas admins disparam a ingestão manual; o agendamento dispensa token.
 
 ## Decisões
 

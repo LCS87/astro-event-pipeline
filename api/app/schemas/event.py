@@ -1,9 +1,8 @@
 import uuid
 from datetime import date, datetime
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
-
-from app.models.subscription import Topic
 
 
 class EventOut(BaseModel):
@@ -20,7 +19,8 @@ class EventOut(BaseModel):
 
 class TriggerIngestionRequest(BaseModel):
     action: str = "fetch_nasa_data"
-    source: Topic | str = "NEO"
+    # Fontes que o worker de ingestão sabe buscar hoje (ALL = NEO + APOD).
+    source: Literal["NEO", "APOD", "ALL"] = "NEO"
 
 
 class TriggerIngestionResponse(BaseModel):

@@ -1,6 +1,6 @@
 """Testes das Lambdas com funções puras e senders falsos (sem AWS, sem rede)."""
 
-from ingestion_lambda.handler import extract_events
+from ingestion_lambda.handler import extract_apod_event, extract_events
 from ingestion_lambda.handler import handler as ingestion_handler
 from notification_lambda.handler import format_message
 from notification_lambda.handler import handler as notification_handler
@@ -31,6 +31,54 @@ def test_extract_events_flattens_neo_feed():
     assert events[0]["external_id"] == "99942"
     assert events[0]["topic"] == "NEO"
     assert events[0]["miss_distance_km"] == "12345.6"
+
+
+APOD_PAYLOAD = {
+    "date": "2026-12-19",
+    "title": "Pilares da Criação",
+    "explanation": "Uma foto de berçário estelar...",
+    "hdurl": "https://example.invalid/apod.jpg",
+    "media_type": "image",
+}
+
+
+def test_extract_apod_event():
+    event = extract_apod_event(APOD_PAYLOAD)
+    assert event["topic"] == "APOD"
+    assert event["external_id"] == "APOD-2026-12-19"  # único por dia (idempotente)
+    assert event["url"] == "https://example.invalid/apod.jpg"
+
+
+def test_ingestion_apod_source_routes_to_apod():
+    sent = []
+    result = ingestion_handler(
+        {"action": "fetch_nasa_data", "source": "APOD"},
+        fetch=lambda: (_ for _ in ()).throw(AssertionError("NEO não deve ser buscado")),
+        fetch_apod_func=lambda date=None: APOD_PAYLOAD,
+        send=sent.append,
+        persist=lambda event: "evt-apod",
+    )
+    assert result["enqueued"] == 1
+    assert sent[0]["topic"] == "APOD"
+    assert sent[0]["event_id"] == "evt-apod"
+
+
+def test_ingestion_source_all_fetches_both():
+    sent = []
+    result = ingestion_handler(
+        {"action": "fetch_nasa_data", "source": "ALL"},
+        fetch=lambda: NEO_FEED,
+        fetch_apod_func=lambda date=None: APOD_PAYLOAD,
+        send=sent.append,
+        persist=lambda event: None,
+    )
+    assert result["enqueued"] == 2
+    assert {m["topic"] for m in sent} == {"NEO", "APOD"}
+
+
+def test_format_message_includes_description():
+    msg = format_message({"title": "Foto", "description": "texto longo " * 100})
+    assert "..." in msg
 
 
 def test_ingestion_handler_persists_and_sends_to_notification_queue():
