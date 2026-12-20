@@ -1,5 +1,5 @@
-"""Lambda de ingestão: recebe o gatilho (SQS ou EventBridge agendado), busca a
-NASA (NeoWs e/ou APOD conforme ``source``), persiste cada evento no Postgres
+"""Lambda de ingestão: recebe o gatilho (SQS ou EventBridge agendado), busca dados
+conforme ``source`` (NEO, APOD, SOLAR_FLARE, ECLIPSE), persiste cada evento no Postgres
 e enfileira um alerta na fila de notificação.
 
 Agnóstica de ambiente: funciona na AWS real e no LocalStack; localmente é
@@ -77,6 +77,43 @@ def extract_apod_event(payload: dict) -> dict:
     }
 
 
+def extract_solar_flare_event(payload: dict) -> dict:
+    """Extrai dados de flare solar do payload.
+
+    O formato do payload depende da fonte/alpha. Esta implementação
+    normaliza campos mínimos esperados pelo resto do pipeline.
+    """
+    return {
+        "topic": "SOLAR_FLARE",
+        "source": "SOLAR_FLARE",
+        "external_id": payload.get("external_id") or f"SOLAR_FLARE-{payload.get('id')}",
+        "title": payload.get("title", "Flare solar detectado"),
+        "description": payload.get("description"),
+        "event_date": payload.get("event_date"),
+        "miss_distance_km": None,
+        "is_potentially_hazardous": payload.get("is_potentially_hazardous"),
+        "url": payload.get("url"),
+    }
+
+
+def extract_eclipse_event(payload: dict) -> dict:
+    """Extrai dados de eclipse do payload.
+
+    Normaliza campos mínimos esperados pelo pipeline.
+    """
+    return {
+        "topic": "ECLIPSE",
+        "source": "ECLIPSE",
+        "external_id": payload.get("external_id") or f"ECLIPSE-{payload.get('id')}",
+        "title": payload.get("title", "Eclipse detectado"),
+        "description": payload.get("description"),
+        "event_date": payload.get("event_date"),
+        "miss_distance_km": None,
+        "is_potentially_hazardous": None,
+        "url": payload.get("url"),
+    }
+
+
 def _default_sender(message: dict) -> None:
     import boto3
 
@@ -132,6 +169,24 @@ def process_apod_payload(
     return _persist_and_send([extract_apod_event(payload)], send, persist, "APOD")
 
 
+def process_solar_flare_payload(
+    payload: dict, send: SendFunc = _default_sender, persist: PersistFunc = _default_persist
+) -> int:
+    """Processa um evento de flare solar: extrai, persiste e enfileira."""
+    return _persist_and_send(
+        [extract_solar_flare_event(payload)], send=send, persist=persist, label="SOLAR_FLARE"
+    )
+
+
+def process_eclipse_payload(
+    payload: dict, send: SendFunc = _default_sender, persist: PersistFunc = _default_persist
+) -> int:
+    """Processa um evento de eclipse: extrai, persiste e enfileira."""
+    return _persist_and_send(
+        [extract_eclipse_event(payload)], send=send, persist=persist, label="ECLIPSE"
+    )
+
+
 def _records(event: dict) -> list[dict]:
     """Aceita evento SQS real ({Records: [...]}) ou invocação direta (simulador local)."""
     if "Records" in event:
@@ -169,6 +224,10 @@ def handler(
             enqueued += process_apod_payload(
                 fetch_apod_func(record.get("date")), send=send, persist=persist
             )
-        if source not in ("NEO", "APOD", "ALL"):
+        if source == "SOLAR_FLARE":
+            enqueued += process_solar_flare_payload(record.get("payload") or {}, send=send, persist=persist)
+        if source == "ECLIPSE":
+            enqueued += process_eclipse_payload(record.get("payload") or {}, send=send, persist=persist)
+        if source not in ("NEO", "APOD", "SOLAR_FLARE", "ECLIPSE", "ALL"):
             logger.warning("Fonte desconhecida ignorada: %s", source)
     return {"statusCode": 200, "enqueued": enqueued}

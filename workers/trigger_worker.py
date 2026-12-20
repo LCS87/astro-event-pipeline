@@ -39,8 +39,10 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Simula as Lambdas localmente")
     parser.add_argument("--notification", action="store_true", help="Roda a Lambda de notificação")
     parser.add_argument("--dry-run", action="store_true", help="Não envia mensagens (só imprime)")
-    parser.add_argument("--source", choices=["NEO", "APOD", "ALL"], default="NEO")
+    parser.add_argument("--source", choices=["NEO", "APOD", "SOLAR_FLARE", "ECLIPSE", "ALL"], default="NEO")
     parser.add_argument("--apod", dest="source", action="store_const", const="APOD")
+    parser.add_argument("--solar-flare", dest="source", action="store_const", const="SOLAR_FLARE")
+    parser.add_argument("--eclipse", dest="source", action="store_const", const="ECLIPSE")
     args = parser.parse_args()
 
     if args.notification:
@@ -63,6 +65,10 @@ def main() -> None:
             total += ingestion.process_payload(ingestion.fetch_neo_today(), send=print)
         if args.source in ("APOD", "ALL"):
             total += ingestion.process_apod_payload(ingestion.fetch_apod(), send=print)
+        if args.source == "SOLAR_FLARE":
+            total += ingestion.process_solar_flare_payload({}, send=print, persist=lambda e: None)
+        if args.source == "ECLIPSE":
+            total += ingestion.process_eclipse_payload({}, send=print, persist=lambda e: None)
         print(f"Eventos encontrados: {total}")
         return
 
