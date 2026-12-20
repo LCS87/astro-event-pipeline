@@ -29,6 +29,24 @@ def _fetch(path: str, params: dict, api_key: str = config.NASA_API_KEY) -> dict:
         return json.loads(resp.read().decode())
 
 
+def fetch_solar_flare(api_key: str = config.NASA_API_KEY) -> dict:
+    """Busca flare solar recente da base da NASA/DONKI.
+
+    O endpoint DONKI (Didnoton/KO) lista eventos de flare solar.
+    Ajuste o path conforme a versão da API disponível.
+    """
+    return _fetch("/DONKI/solar_flare", {}, api_key)
+
+
+def fetch_eclipse(api_key: str = config.NASA_API_KEY) -> dict:
+    """Busca dados de eclipse solar/lunar.
+
+    Esta implementação usa um placeholder de dados estruturados;
+    substitua pelo endpoint real da NASA ou NOAA quando disponível.
+    """
+    return _fetch("/planetary/eclipse", {}, api_key)
+
+
 def fetch_neo_today(api_key: str = config.NASA_API_KEY) -> dict:
     """Busca NEOs de hoje no NeoWs usando apenas a stdlib (zero deps na Lambda)."""
     return _fetch("/neo/rest/v1/feed", {}, api_key)
@@ -225,13 +243,23 @@ def handler(
                 fetch_apod_func(record.get("date")), send=send, persist=persist
             )
         if source == "SOLAR_FLARE":
-            enqueued += process_solar_flare_payload(
-                record.get("payload") or {}, send=send, persist=persist
-            )
+            # Usa payload inline se fornecido; senão, busca via fetch_solar_flare
+            payload = record.get("payload") or {}
+            if payload and ("title" in payload or "description" in payload):
+                enqueued += process_solar_flare_payload(payload, send=send, persist=persist)
+            else:
+                enqueued += process_solar_flare_payload(
+                    fetch_solar_flare(), send=send, persist=persist
+                )
         if source == "ECLIPSE":
-            enqueued += process_eclipse_payload(
-                record.get("payload") or {}, send=send, persist=persist
-            )
+            # Usa payload inline se fornecido; senão, busca via fetch_eclipse
+            payload = record.get("payload") or {}
+            if payload and ("title" in payload or "description" in payload):
+                enqueued += process_eclipse_payload(payload, send=send, persist=persist)
+            else:
+                enqueued += process_eclipse_payload(
+                    fetch_eclipse(), send=send, persist=persist
+                )
         if source not in ("NEO", "APOD", "SOLAR_FLARE", "ECLIPSE", "ALL"):
             logger.warning("Fonte desconhecida ignorada: %s", source)
     return {"statusCode": 200, "enqueued": enqueued}
