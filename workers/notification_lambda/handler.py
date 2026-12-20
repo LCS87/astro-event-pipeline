@@ -16,6 +16,7 @@ logger.setLevel(logging.INFO)
 PublishFunc = Callable[..., str]
 EmailFunc = Callable[[str, str, str], None]  # (para, assunto, corpo)
 LogFunc = Callable[..., None]  # (user_id, event_id, channel, status, message)
+EnsureSMSFunc = Callable[[str, str], None]  # (sns_client, phone) — idempotent subscription ensure
 
 
 def format_message(event: dict) -> str:
@@ -51,12 +52,14 @@ def resolve_event_id(event: dict) -> str | None:
         return None
 
 
-def _publish_sns(message: str, subject: str = "Alerta astronômico") -> str:
+def _publish_sns(message: str, subject: str = "Alerta astronômico", sns_client=None) -> str:
     import boto3
 
-    sns = boto3.client("sns", endpoint_url=config.AWS_ENDPOINT_URL, region_name=config.AWS_REGION)
-    topic_arn = sns.create_topic(Name=config.SNS_TOPIC_NAME)["TopicArn"]
-    return sns.publish(TopicArn=topic_arn, Subject=subject, Message=message)["MessageId"]
+    _sns = sns_client or boto3.client(
+        "sns", endpoint_url=config.AWS_ENDPOINT_URL, region_name=config.AWS_REGION
+    )
+    topic_arn = _sns.create_topic(Name=config.SNS_TOPIC_NAME)["TopicArn"]
+    return _sns.publish(TopicArn=topic_arn, Subject=subject, Message=message)["MessageId"]
 
 
 def _send_email_ses(to: str, subject: str, body: str) -> None:
@@ -82,12 +85,47 @@ def _log_notification(
         logger.exception("Falha ao gravar notification_log (user=%s).", user_id)
 
 
+def _get_topic_arn(sns_client) -> str:
+    """Cria o tópico se não existir e retorna o ARN."""
+    try:
+        topic_arn = sns_client.create_topic(Name=config.SNS_TOPIC_NAME)["TopicArn"]
+    except Exception:
+        # Em alguns ambientes o tópico já existe; tentamos obter o ARN de lista.
+        subs = sns_client.list_topics(Prefix=config.SNS_TOPIC_NAME)
+        if subs.get("Topics"):
+            topic_arn = subs["Topics"][0]["TopicArn"]
+        else:
+            raise
+    return topic_arn
+
+
+def ensure_sms_subscription(sns_client, phone: str) -> None:
+    """Inscreve o número de SMS no tópico de forma idempotente.
+
+    - Lista subscrições existentes do tópico com Protocol="sms"
+    - Se já existir uma com Endpoint==phone, nada faz (idempotente)
+    - Caso contrário, cria nova subscrição Protocol="sms", Endpoint=phone
+    """
+    topic_arn = _get_topic_arn(sns_client)
+    # Lista subscrições existentes no tópico
+    existing = sns_client.list_subscriptions_by_topic(TopicArn=topic_arn)[
+        "Subscriptions"
+    ]
+    # Já tem esta inscrição SMS para este número?
+    for sub in existing:
+        if sub.get("Protocol") == "sms" and sub.get("Endpoint") == phone:
+            return  # já inscrito — idempotente
+    # Cria nova inscrição SMS
+    sns_client.subscribe(TopicArn=topic_arn, Protocol="sms", Endpoint=phone)
+
+
 def process_event(
     event: dict,
     subscribers: list[dict] | None = None,
     publish: PublishFunc = _publish_sns,
     send_email: EmailFunc = _send_email_ses,
     log: LogFunc = _log_notification,
+    sns_client=None,
 ) -> dict:
     # Guarda anti-loop: envelope SNS entregue numa fila não é um evento novo.
     if event.get("Type") == "Notification" and "Message" in event:
@@ -102,6 +140,18 @@ def process_event(
         return {"notified": 0, "message": message}
 
     event_id = resolve_event_id(event)
+    import boto3
+
+    # Cria cliente SNS (injeção de dependência para testes; síncrona, sem await).
+    _sns = sns_client or boto3.client(
+        "sns", endpoint_url=config.AWS_ENDPOINT_URL, region_name=config.AWS_REGION
+    )
+    # Garante inscrição SMS para assinantes que têm número de telefone.
+    for target in targets:
+        phone = target.get("phone")
+        if phone:
+            ensure_sms_subscription(_sns, phone)
+
     try:
         message_id = publish(message, subject=subject)
     except Exception:

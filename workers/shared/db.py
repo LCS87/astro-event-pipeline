@@ -99,13 +99,16 @@ def get_subscribers(topic: str) -> list[dict]:
         with conn.cursor() as cur:
             cur.execute(
                 """
-                SELECT s.user_id, u.email
+                SELECT s.user_id, u.email, u.phone
                 FROM subscriptions s JOIN users u ON u.id = s.user_id
                 WHERE s.topic = %s AND s.is_active AND u.is_active
                 """,
                 (topic,),
             )
-            return [{"user_id": str(uid), "email": email} for uid, email in cur.fetchall()]
+            return [
+                {"user_id": str(uid), "email": email, "phone": phone}
+                for uid, email, phone in cur.fetchall()
+            ]
     finally:
         conn.close()
 

@@ -25,7 +25,10 @@ def create_user(payload: UserCreate, db: Session = Depends(get_db)) -> User:
     if db.scalar(select(User).where(User.email == payload.email)):
         raise HTTPException(status_code=409, detail="E-mail já cadastrado.")
     user = User(
-        name=payload.name, email=payload.email, hashed_password=hash_password(payload.password)
+        name=payload.name,
+        email=payload.email,
+        phone=payload.phone,
+        hashed_password=hash_password(payload.password),
     )
     db.add(user)
     db.commit()
