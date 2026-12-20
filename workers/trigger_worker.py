@@ -39,7 +39,11 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Simula as Lambdas localmente")
     parser.add_argument("--notification", action="store_true", help="Roda a Lambda de notificação")
     parser.add_argument("--dry-run", action="store_true", help="Não envia mensagens (só imprime)")
-    parser.add_argument("--source", choices=["NEO", "APOD", "SOLAR_FLARE", "ECLIPSE", "ALL"], default="NEO")
+    parser.add_argument(
+        "--source",
+        choices=["NEO", "APOD", "SOLAR_FLARE", "ECLIPSE", "ALL"],
+        default="NEO",
+    )
     parser.add_argument("--apod", dest="source", action="store_const", const="APOD")
     parser.add_argument("--solar-flare", dest="source", action="store_const", const="SOLAR_FLARE")
     parser.add_argument("--eclipse", dest="source", action="store_const", const="ECLIPSE")

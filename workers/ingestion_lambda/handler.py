@@ -225,9 +225,13 @@ def handler(
                 fetch_apod_func(record.get("date")), send=send, persist=persist
             )
         if source == "SOLAR_FLARE":
-            enqueued += process_solar_flare_payload(record.get("payload") or {}, send=send, persist=persist)
+            enqueued += process_solar_flare_payload(
+                record.get("payload") or {}, send=send, persist=persist
+            )
         if source == "ECLIPSE":
-            enqueued += process_eclipse_payload(record.get("payload") or {}, send=send, persist=persist)
+            enqueued += process_eclipse_payload(
+                record.get("payload") or {}, send=send, persist=persist
+            )
         if source not in ("NEO", "APOD", "SOLAR_FLARE", "ECLIPSE", "ALL"):
             logger.warning("Fonte desconhecida ignorada: %s", source)
     return {"statusCode": 200, "enqueued": enqueued}
